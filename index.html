@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Zweithirn">
+<meta name="theme-color" content="#2b2b2e">
+<title>Zweithirn</title>
+<style>
+:root{color-scheme:dark;--bg:#2b2b2e;--card:#38383c;--text:#f4f4f5;--mut:#b4b4ba;--line:#4c4c52;--acc:#ff8c1a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 16px calc(90px + env(safe-area-inset-bottom))}
+main{max-width:720px;margin:auto}
+h1{font-size:24px}h3{margin:20px 0 8px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;color:var(--mut);padding:14px 2px}
+nav button.on{color:var(--acc);font-weight:700}
+button,input,select,textarea{font:inherit;color:inherit}
+input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+button{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 12px;cursor:pointer}
+.pri{background:var(--acc);border-color:var(--acc);color:#1d1d1f}
+h1{color:var(--acc)}
+.photo{display:block;width:100%;max-height:240px;object-fit:cover;border-radius:10px;margin:10px 0}
+.cr{display:flex;gap:8px;margin:8px 0}.cr input[type=color]{width:52px;height:44px;padding:4px;flex:none}
+.row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap;align-items:center}
+.grow{flex:1;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;grid-auto-flow:dense}
+.box{border-radius:14px;padding:10px;overflow-wrap:anywhere;cursor:pointer}
+.box small{display:block;opacity:.85}
+.s4{grid-column:span 6;min-height:140px;font-size:23px}
+.s3{grid-column:span 4;min-height:115px;font-size:19px}
+.s2{grid-column:span 3;min-height:90px}
+.s1{grid-column:span 2;min-height:70px;font-size:13px}
+.card{background:var(--card);border-radius:12px;padding:12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.mut{color:var(--mut);font-size:14px}
+dialog{border:0;border-radius:16px;background:var(--bg);color:var(--text);width:min(94vw,520px)}
+dialog label{display:block;margin:8px 0;font-size:14px}
+.done{text-decoration:line-through;color:var(--mut)}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav id="nav"></nav>
+<dialog id="dlg"><form id="form" method="dialog"></form></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+let data={tasks:[],shop:[],recipes:[],infos:[],cats:[]},db,tab='tasks';
+const portions={};
+const DEF='#6b6b73';
+const catOf=t=>data.cats.find(c=>c.id===t.cat);
+const ink=h=>{const[r,g,b]=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));return r*.299+g*.587+b*.114>140?'#1d1d1f':'#fff'};
+function migrate(){
+ data.cats=data.cats||[];
+ const colors=['#ff8c1a','#3b82f6','#22a06b','#a855f7','#e5484d','#eab308'];
+ for(const t of data.tasks){
+  if(!t.cat||data.cats.some(c=>c.id===t.cat))continue;
+  let c=data.cats.find(c=>c.name===t.cat);
+  if(!c){c={id:uid(),name:t.cat,color:colors[data.cats.length%colors.length]};data.cats.push(c)}
+  t.cat=c.id;
+ }
+}
+
+function open_(){return new Promise((ok,no)=>{const r=indexedDB.open('zweithirn',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
+function load(){return new Promise(ok=>{const r=db.transaction('s').objectStore('s').get('data');r.onsuccess=()=>ok(r.result)})}
+function save(){const t=db.transaction('s','readwrite');t.objectStore('s').put(data,'data');t.onabort=t.onerror=()=>alert('Speichern fehlgeschlagen. Ist der Speicher voll?');render()}
+
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const day=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const days=s=>Math.round((day(s)-day(iso(new Date())))/864e5);
+function addInterval(s,n,u){const d=day(s);if(u==='d')d.setDate(d.getDate()+n);else if(u==='w')d.setDate(d.getDate()+7*n);else{const dd=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n*(u==='y'?12:1));d.setDate(Math.min(dd,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()))}return iso(d)}
+const size=t=>{const n=days(t.due);return n<=7?4:n<=30?3:n<=90?2:1};
+const when=s=>{const n=days(s);return n<0?`${-n} Tage überfällig`:n===0?'heute':n===1?'morgen':`in ${n} Tagen`};
+const nice=s=>day(s).toLocaleDateString('de-DE');
+const units={d:'Tage',w:'Wochen',m:'Monate',y:'Jahre'};
+
+const fields={
+tasks:[['title','Aufgabe'],['due','Fällig am','date'],['every','Wiederholen alle (leer = einmalig)','number'],['unit','Einheit','select',units],['cat','Kategorie','cats']],
+recipes:[['title','Rezept'],['photo','Foto des Gerichts','photo'],['servings','Zutaten gelten für wie viele Personen?','number'],['ing','Zutaten (eine pro Zeile, Menge zuerst: 200 g Mehl)','textarea'],['text','Beschreibung / Zubereitung','textarea']],
+infos:[['title','Titel'],['cat','Bereich','select',{Versicherung:'Versicherung',Vertrag:'Vertrag',Gesundheit:'Gesundheit',Dokument:'Dokument',Sonstiges:'Sonstiges'}],['provider','Anbieter / Arzt'],['cost','Kosten (z. B. 12 € monatlich)'],['date','Datum / Laufzeit bis','date'],['place','Wo liegt das Original?'],['text','Notizen, Werte, Kündigungsfrist','textarea'],['file','Dokument anhängen (max. 10 MB)','file']]};
+
+function edit(kind,id){
+ const old=data[kind].find(x=>x.id===id)||{},f=$('#form');
+ f.innerHTML=fields[kind].map(([k,l,type='text',opt])=>{
+  const v=old[k]??(k==='due'?iso(new Date()):k==='unit'?'m':k==='servings'?4:'');
+  let el;
+  if(type==='textarea')el=`<textarea name="${k}" rows="4">${esc(v)}</textarea>`;
+  else if(type==='select')el=`<select name="${k}">${Object.entries(opt).map(([a,b])=>`<option value="${a}" ${a===v?'selected':''}>${b}</option>`).join('')}</select>`;
+  else if(type==='cats')el=`<select name="${k}"><option value="">Ohne Kategorie</option>${data.cats.map(c=>`<option value="${c.id}" ${c.id===v?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`;
+  else if(type==='photo')el=`<input type="file" accept="image/*" name="${k}">${old.photo?'<small>Foto vorhanden. Neue Auswahl ersetzt es.</small>':''}`;
+  else if(type==='file')el=`<input type="file" name="${k}">${old.file?`<small>Aktuell: ${esc(old.file.name)}</small>`:''}`;
+  else el=`<input name="${k}" type="${type}" value="${esc(v)}" ${k==='title'||k==='due'||k==='servings'?'required':''} ${type==='number'?'min="1"':''}>`;
+  return `<label>${l}${el}</label>`}).join('')+
+ `<div class="row"><button class="pri" value="ok">Speichern</button><button type="button" onclick="dlg.close()">Abbrechen</button>${id?`<button type="button" onclick="del('${kind}','${id}')">Löschen</button>`:''}</div>`;
+ f.onsubmit=async e=>{e.preventDefault();
+  const o={...old,id:old.id||uid()};
+  for(const[k,,type]of fields[kind]){
+   const el=f.elements[k];
+   if(type==='photo'){
+    if(el.files[0])try{o.photo=await shrink(el.files[0])}catch{alert('Das Foto konnte nicht gelesen werden.');return}
+    continue}
+   if(type!=='file'){o[k]=el.value.trim();continue}
+   const file=el.files[0];if(!file)continue;
+   if(file.size>1e7){alert('Datei ist größer als 10 MB.');return}
+   o.file={name:file.name,url:await new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(file)})};
+  }
+  const i=data[kind].findIndex(x=>x.id===o.id);i<0?data[kind].push(o):data[kind][i]=o;
+  $('#dlg').close();save()};
+ $('#dlg').showModal()}
+
+const catRow=c=>`<div class="cr" data-id="${c.id}"><input type="color" value="${c.color}" aria-label="Farbe"><input class="grow" value="${esc(c.name)}" placeholder="Name der Kategorie"><button type="button" onclick="this.parentNode.remove()" aria-label="Kategorie löschen">✕</button></div>`;
+function editCats(){
+ const f=$('#form');
+ f.innerHTML=`<h3>Kategorien</h3><div id="rows">${data.cats.map(catRow).join('')}</div><button type="button" onclick="document.querySelector('#rows').insertAdjacentHTML('beforeend',catRow({id:uid(),name:'',color:['#ff8c1a','#3b82f6','#22a06b','#a855f7','#e5484d','#eab308'][document.querySelectorAll('.cr').length%6]}))">+ Neue Kategorie</button><div class="row"><button class="pri">Speichern</button><button type="button" onclick="dlg.close()">Abbrechen</button></div>`;
+ f.onsubmit=e=>{e.preventDefault();
+  data.cats=[...f.querySelectorAll('.cr')].map(r=>{const[c,n]=r.querySelectorAll('input');return{id:r.dataset.id,name:n.value.trim(),color:c.value}}).filter(c=>c.name);
+  data.tasks.forEach(t=>{if(!catOf(t))t.cat=''});
+  $('#dlg').close();save()};
+ $('#dlg').showModal()}
+
+function shrink(file){return new Promise((ok,no)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{const k=Math.min(1,1000/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);ok(c.toDataURL('image/jpeg',.8))};img.onerror=no;img.src=url})}
+
+const FR={'½':.5,'¼':.25,'¾':.75,'⅓':1/3,'⅔':2/3};
+function num(s){
+ if(FR[s.slice(-1)])return (parseInt(s)||0)+FR[s.slice(-1)];
+ const m=s.match(/^(?:(\d+) )?(\d+)\/(\d+)$/);if(m)return +(m[1]||0)+m[2]/m[3];
+ if(/^[1-9]\d{0,2}(\.\d{3})+$/.test(s))s=s.replaceAll('.','');
+ return parseFloat(s.replace(',','.'))}
+const Q='(?:(?:\\d+ )?\\d+/\\d+|\\d*[½¼¾⅓⅔]|\\d+(?:[.,]\\d+)*)';
+const AMOUNT=new RegExp(`^(\\s*(?:ca\\.\\s*)?)(${Q})(?:(\\s*[-–]\\s*)(${Q}))?`);
+function scale(line,k){
+ if(k===1)return line;
+ const f=s=>(Math.round(num(s)*k*100)/100).toLocaleString('de-DE',{useGrouping:false});
+ return line.replace(AMOUNT,(m,pre,a,dash,b)=>pre+f(a)+(b?dash+f(b):''))}
+const persons=r=>portions[r.id]||+r.servings||4;
+const ingredients=r=>(r.ing||'').split('\n').filter(x=>x.trim()).map(x=>scale(x,persons(r)/(+r.servings||4)));
+const ingList=r=>ingredients(r).map(x=>`<li>${esc(x)}</li>`).join('');
+function setPersons(id,step){
+ const r=data.recipes.find(x=>x.id===id);portions[id]=Math.max(1,persons(r)+step);
+ $('#n'+id).textContent=persons(r);$('#i'+id).innerHTML=ingList(r)}
+
+function del(kind,id){if(!confirm('Wirklich löschen?'))return;data[kind]=data[kind].filter(x=>x.id!==id);$('#dlg').close();save()}
+
+function taskMenu(id){
+ const t=data.tasks.find(x=>x.id===id),f=$('#form');f.onsubmit=null;
+ f.innerHTML=`<h3>${esc(t.title)}</h3><p>${nice(t.due)} · ${when(t.due)}${t.every?`<br>alle ${esc(t.every)} ${units[t.unit]}`:''}</p><div class="row"><button type="button" class="pri" onclick="done('${id}')">✓ Erledigt</button><button type="button" onclick="edit_('${id}')">Bearbeiten</button><button type="button" onclick="ics('${id}')">📅 In Kalender</button><button>Schließen</button></div>`;
+ $('#dlg').showModal()}
+function edit_(id){$('#dlg').close();edit('tasks',id)}
+function done(id){
+ const t=data.tasks.find(x=>x.id===id);
+ if(t.every)t.due=addInterval(iso(new Date()),+t.every,t.unit);else data.tasks=data.tasks.filter(x=>x!==t);
+ $('#dlg').close();save()}
+
+function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+function ics(id){
+ const t=data.tasks.find(x=>x.id===id),f={d:'DAILY',w:'WEEKLY',m:'MONTHLY',y:'YEARLY'};
+ const s=t.due.replaceAll('-',''),end=addInterval(t.due,1,'d').replaceAll('-','');
+ const title=t.title.replace(/([\\;,])/g,'\\$1');
+ download('termin.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Zweithirn//DE','BEGIN:VEVENT',`UID:${t.id}@zweithirn`,`DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g,'')}`,`DTSTART;VALUE=DATE:${s}`,`DTEND;VALUE=DATE:${end}`,`SUMMARY:${title}`,...(t.every?[`RRULE:FREQ=${f[t.unit]};INTERVAL=${t.every}`]:[]),'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${title}`,'TRIGGER:PT9H','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n'),'text/calendar')}
+
+function addShop(text){if(text.trim())data.shop.push({id:uid(),title:text.trim(),done:false})}
+function addIng(id){ingredients(data.recipes.find(x=>x.id===id)).forEach(addShop);save();alert('Zutaten stehen auf der Einkaufsliste.')}
+
+function backup(){download(`zweithirn-backup-${iso(new Date())}.json`,JSON.stringify(data),'application/json')}
+function restore(input){const file=input.files[0];if(!file)return;file.text().then(t=>{const d=JSON.parse(t);if(!['tasks','shop','recipes','infos'].every(k=>Array.isArray(d[k])&&d[k].every(x=>/^[a-z0-9]+$/.test(x.id))))throw 0;d.cats=d.cats||[];if(!d.cats.every(c=>/^[a-z0-9]+$/.test(c.id)&&/^#[0-9a-f]{6}$/i.test(c.color)))throw 0;if(confirm('Aktuelle Daten durch das Backup ersetzen?')){data=d;migrate();save()}}).catch(()=>alert('Keine gültige Backup-Datei.'))}
+
+const box=t=>{const c=catOf(t),col=c?c.color:DEF;return `<div class="box s${size(t)}" style="background:${col};color:${ink(col)}" onclick="taskMenu('${t.id}')"><b>${days(t.due)<0?'⚠️ ':''}${esc(t.title)}</b><small>${when(t.due)}${c?' · '+esc(c.name):''}</small></div>`};
+
+function render(){
+ const names={tasks:'Aufgaben',shop:'Einkauf',recipes:'Rezepte',infos:'Infos'};
+ $('#nav').innerHTML=Object.entries(names).map(([k,v])=>`<button class="${k===tab?'on':''}" onclick="tab='${k}';render()">${v}</button>`).join('');
+ let h=`<h1>${names[tab]}</h1>`;
+ if(tab==='tasks'){
+  const list=[...data.tasks].sort((a,b)=>a.due.localeCompare(b.due));
+  h+=`<div class="row"><button class="pri" onclick="edit('tasks')">+ Aufgabe</button><button onclick="editCats()">🎨 Kategorien</button></div>`;
+  h+=list.length?`<div class="grid">${list.map(box).join('')}</div>`:'<p class="mut">Noch keine Aufgaben. Je näher die Fälligkeit, desto größer wird das Kästchen.</p>';
+ }
+ if(tab==='shop'){
+  h+=`<form class="row" onsubmit="event.preventDefault();addShop(this.q.value);save();document.querySelector('[name=q]').focus()"><input class="grow" name="q" placeholder="z. B. Milch"><button class="pri">+</button></form>`;
+  h+=data.shop.map(s=>`<div class="card row"><label class="grow ${s.done?'done':''}"><input type="checkbox" style="width:auto" ${s.done?'checked':''} onchange="data.shop.find(x=>x.id==='${s.id}').done=this.checked;save()"> ${esc(s.title)}</label></div>`).join('');
+  h+=`<button onclick="data.shop=data.shop.filter(x=>!x.done);save()">Abgehakte entfernen</button>`;
+ }
+ if(tab==='recipes')h+=`<button class="pri" onclick="edit('recipes')">+ Rezept</button>`+data.recipes.map(r=>`<details class="card" style="white-space:normal"><summary><b>${esc(r.title)}</b></summary>${String(r.photo||'').startsWith('data:image/')?`<img class="photo" src="${esc(r.photo)}" alt="${esc(r.title)}">`:''}<div class="row"><span class="grow">Personen</span><button onclick="setPersons('${r.id}',-1)">−</button><b id="n${r.id}">${persons(r)}</b><button onclick="setPersons('${r.id}',1)">+</button></div><h3>Zutaten</h3><ul id="i${r.id}">${ingList(r)}</ul><button class="pri" onclick="addIng('${r.id}')">🛒 Zur Einkaufsliste</button><h3>Beschreibung</h3><div style="white-space:pre-wrap">${esc(r.text)}</div><div class="row"><button onclick="edit('recipes','${r.id}')">Bearbeiten</button></div></details>`).join('');
+ if(tab==='infos'){
+  h+=`<div class="row"><button class="pri" onclick="edit('infos')">+ Eintrag</button><input class="grow" placeholder="Suchen" oninput="const q=this.value.toLowerCase();document.querySelectorAll('details').forEach(d=>d.hidden=!d.textContent.toLowerCase().includes(q))"></div>`;
+  h+=[...data.infos].sort((a,b)=>a.cat.localeCompare(b.cat)).map(i=>`<details class="card"><summary><b>${esc(i.title)}</b> <span class="mut">${esc(i.cat)}</span></summary>${[['Anbieter',i.provider],['Kosten',i.cost],['Datum',i.date&&nice(i.date)],['Original',i.place],['Notizen',i.text]].filter(x=>x[1]).map(([a,b])=>`${a}: ${esc(b)}`).join('\n')}<div class="row">${i.file&&String(i.file.url).startsWith('data:')?`<a href="${esc(i.file.url)}" download="${esc(i.file.name)}">📎 ${esc(i.file.name)}</a>`:''}<button onclick="edit('infos','${i.id}')">Bearbeiten</button></div></details>`).join('');
+  h+=`<h3>Datensicherung</h3><p class="mut">Das Backup ist unverschlüsselt. Bewahre es sicher auf.</p><div class="row"><button onclick="backup()">Backup speichern</button></div><label class="mut">Backup laden<input type="file" accept=".json" onchange="restore(this)"></label>`;
+ }
+ $('#app').innerHTML=h}
+const dlg=$('#dlg');
+open_().then(async d=>{db=d;data=await load()||data;migrate();navigator.storage?.persist?.();render()}).catch(()=>$('#app').textContent='Speicher nicht verfügbar. Bitte nicht im privaten Modus öffnen.');
+</script>
+</body>
+</html>
